@@ -1,0 +1,1 @@
+{"id": "flying", "name": "Flying Enemy", "description": "An airborne bat-like enemy that can fly and swoop at the player.", "width": 36, "height": 28, "health": 20, "damage": 8, "speed": 80, "detectionRange": 180, "attackRange": 50, "scoreValue": 150, "coinDrop": 8, "ai": {"flightHeight": 150, "amplitude": 30, "frequency": 0.002}}

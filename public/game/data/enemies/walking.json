@@ -1,0 +1,1 @@
+{"id": "walking", "name": "Walking Enemy", "description": "A basic ground patrol enemy that chases the player when detected.", "width": 32, "height": 32, "health": 30, "damage": 10, "speed": 60, "detectionRange": 200, "attackRange": 40, "scoreValue": 100, "coinDrop": 5, "ai": {"patrolDistance": 100, "chaseSpeedMultiplier": 2}}
