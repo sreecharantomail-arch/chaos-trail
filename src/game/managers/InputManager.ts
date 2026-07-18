@@ -1,29 +1,32 @@
 /**
- * InputManager.ts - Input Handling System
+ * InputManager.ts - Input Handling System (Responsive Edition)
  * 
- * Manages all user input from keyboard, mouse, and gamepad.
- * Provides buffered input, input states, and action bindings.
+ * Manages all user input from keyboard, mouse, touch, and gamepad.
+ * Fully optimized for mobile, tablet, laptop, and desktop.
  * 
  * Features:
- * - Keyboard, Mouse, Gamepad support
+ * - Keyboard, Mouse, Touch, Gamepad support
  * - Input buffering for responsive controls
  * - Configurable key bindings
  * - Action system (abstracts raw input)
  * - Context-sensitive input
+ * - Virtual touch control integration
+ * - Gesture recognition (swipe, tap)
  * 
  * @author Chaos Trial Team
- * @version 1.0.0
+ * @version 2.0.0
  */
 
 import { DEFAULT_CONTROLS_CONFIG } from '../config/controlsConfig';
 import EventBus from '../core/EventBus';
 import { EVENTS } from '../utils/Constants';
+import { TouchControls } from '../systems/TouchControls';
 
 // ============================================================================
 // TYPE DEFINITIONS
 // ============================================================================
 
-export type InputDevice = 'keyboard' | 'mouse' | 'gamepad';
+export type InputDevice = 'keyboard' | 'mouse' | 'touch' | 'gamepad';
 
 export interface InputState {
   pressed: boolean;
@@ -65,12 +68,23 @@ export interface ActionBinding {
   mouseButton?: number;
 }
 
+export interface GestureState {
+  type: 'tap' | 'swipe' | 'longpress' | null;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  startTime: number;
+  direction: 'left' | 'right' | 'up' | 'down' | null;
+}
+
 // ============================================================================
 // INPUT MANAGER CLASS
 // ============================================================================
 
 /**
  * Centralized input management system.
+ * Supports all input types and integrates with virtual touch controls.
  */
 export class InputManager {
   private static instance: InputManager | null = null;
@@ -95,10 +109,32 @@ export class InputManager {
   // Mouse position
   private mousePosition: MousePosition = { x: 0, y: 0, worldX: 0, worldY: 0 };
 
+  // Touch controls integration
+  private touchControls: TouchControls | null = null;
+
+  // Gesture tracking
+  private gestureState: GestureState = {
+    type: null,
+    startX: 0,
+    startY: 0,
+    endX: 0,
+    endY: 0,
+    startTime: 0,
+    direction: null,
+  };
+  private longPressTimer: number | null = null;
+  private tapTimeout: number | null = null;
+  private lastTapTime: number = 0;
+  private tapCount: number = 0;
+
   // State
   private enabled: boolean = true;
   private context: string = 'default';
   private gamepadIndex: number | null = null;
+  
+  // Device detection
+  private isTouchDevice: boolean = false;
+  private isMobile: boolean = false;
 
   // -------------------------------------------------------------------------
   // CONSTRUCTOR & SINGLETON
@@ -114,6 +150,12 @@ export class InputManager {
       deadzone: DEFAULT_CONTROLS_CONFIG.joystickDeadzone,
     };
 
+    // Detect touch device
+    if (typeof window !== 'undefined') {
+      this.isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      this.isMobile = window.innerWidth < 768 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    }
+
     // Bind event handlers
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
@@ -123,6 +165,11 @@ export class InputManager {
     this.handleWheel = this.handleWheel.bind(this);
     this.handleGamepadConnected = this.handleGamepadConnected.bind(this);
     this.handleGamepadDisconnected = this.handleGamepadDisconnected.bind(this);
+    
+    // Touch handlers (bound for proper removal)
+    this.handleTouchStart = this.handleTouchStart.bind(this);
+    this.handleTouchMove = this.handleTouchMove.bind(this);
+    this.handleTouchEnd = this.handleTouchEnd.bind(this);
   }
 
   /**
@@ -143,9 +190,9 @@ export class InputManager {
    * Initialize input listeners on a DOM element
    */
   public initialize(element: HTMLElement | Window): void {
-    // Keyboard events
-    element.addEventListener('keydown', this.handleKeyDown);
-    element.addEventListener('keyup', this.handleKeyUp);
+    // Keyboard events (always on window for global capture)
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
 
     // Mouse events
     if (element instanceof HTMLElement) {
@@ -153,13 +200,20 @@ export class InputManager {
       element.addEventListener('mouseup', this.handleMouseUp);
       element.addEventListener('mousemove', this.handleMouseMove);
       element.addEventListener('wheel', this.handleWheel);
+
+      // Touch events for gestures
+      if (this.isTouchDevice) {
+        element.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+        element.addEventListener('touchmove', this.handleTouchMove, { passive: true });
+        element.addEventListener('touchend', this.handleTouchEnd, { passive: false });
+      }
     }
 
     // Gamepad events
     window.addEventListener('gamepadconnected', this.handleGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.handleGamepadDisconnected);
 
-    console.log('[InputManager] Initialized');
+    console.log(`[InputManager] Initialized (Touch: ${this.isTouchDevice}, Mobile: ${this.isMobile})`);
   }
 
   /**
@@ -177,6 +231,14 @@ export class InputManager {
     this.addAction('interact', config.interact.keys, config.interact.gamepadButton, undefined);
 
     console.log('[InputManager] Default actions registered');
+  }
+
+  /**
+   * Set up touch controls integration
+   */
+  public setTouchControls(controls: TouchControls): void {
+    this.touchControls = controls;
+    console.log('[InputManager] Touch controls linked');
   }
 
   // -------------------------------------------------------------------------
@@ -210,13 +272,38 @@ export class InputManager {
   }
 
   /**
-   * Get state of an action
+   * Get state of an action (includes touch input)
    */
   public getAction(actionName: string): InputState {
     const state = this.actionStates.get(actionName);
-    return (
-      state || { pressed: false, held: false, released: false, duration: 0 }
-    );
+    if (!state) return { pressed: false, held: false, released: false, duration: 0 };
+
+    // If we have touch controls, merge their state
+    if (this.touchControls && this.isTouchDevice) {
+      const dPadState = this.touchControls.getDPadState();
+      
+      // Check D-pad for movement
+      if (actionName === 'moveLeft' && dPadState.left) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+      if (actionName === 'moveRight' && dPadState.right) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+      if (actionName === 'jump' && (dPadState.up || this.touchControls.isActionButtonPressed('jump'))) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+      if (actionName === 'attack' && this.touchControls.isActionButtonPressed('attack')) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+      if (actionName === 'dash' && this.touchControls.isActionButtonPressed('dash')) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+      if (actionName === 'pause' && this.touchControls.isActionButtonPressed('pause')) {
+        return { ...state, held: true, pressed: state.pressed || !state.held };
+      }
+    }
+
+    return state;
   }
 
   /**
@@ -362,6 +449,52 @@ export class InputManager {
   }
 
   // -------------------------------------------------------------------------
+  // TOUCH & GESTURE INPUT
+  // -------------------------------------------------------------------------
+
+  /**
+   * Check if device supports touch
+   */
+  public isTouchDeviceCheck(): boolean {
+    return this.isTouchDevice;
+  }
+
+  /**
+   * Check if running on mobile
+   */
+  public isMobileCheck(): boolean {
+    return this.isMobile;
+  }
+
+  /**
+   * Get current gesture state
+   */
+  public getGestureState(): GestureState {
+    return { ...this.gestureState };
+  }
+
+  /**
+   * Check if there was a tap gesture
+   */
+  public wasTap(): boolean {
+    return this.gestureState.type === 'tap';
+  }
+
+  /**
+   * Check if there was a swipe gesture
+   */
+  public wasSwipe(): boolean {
+    return this.gestureState.type === 'swipe';
+  }
+
+  /**
+   * Get swipe direction
+   */
+  public getSwipeDirection(): 'left' | 'right' | 'up' | 'down' | null {
+    return this.gestureState.direction;
+  }
+
+  // -------------------------------------------------------------------------
   // INPUT BUFFER
   // -------------------------------------------------------------------------
 
@@ -436,7 +569,7 @@ export class InputManager {
     // Poll gamepad state
     this.pollGamepad();
 
-    // Update action states
+    // Update action states (includes touch input merging)
     this.updateActionStates();
 
     // Clean up old buffered inputs
@@ -444,6 +577,19 @@ export class InputManager {
     this.inputBuffer = this.inputBuffer.filter(
       (b) => !b.consumed && (now - b.timestamp) < this.bufferDuration
     );
+
+    // Reset gesture state each frame (it's consumed once)
+    if (this.gestureState.type) {
+      this.gestureState = {
+        type: null,
+        startX: 0,
+        startY: 0,
+        endX: 0,
+        endY: 0,
+        startTime: 0,
+        direction: null,
+      };
+    }
   }
 
   /**
@@ -478,6 +624,23 @@ export class InputManager {
         if (mouseState?.released) released = true;
       }
 
+      // Merge with touch controls if available
+      if (this.touchControls && this.isTouchDevice) {
+        const dPadState = this.touchControls.getDPadState();
+        
+        if (actionName === 'moveLeft' && dPadState.left) { held = true; pressed = !this.wasActionHeldLastFrame(actionName); }
+        if (actionName === 'moveRight' && dPadState.right) { held = true; pressed = !this.wasActionHeldLastFrame(actionName); }
+        if (actionName === 'jump' && (dPadState.up || this.touchControls.isActionButtonPressed('jump'))) { 
+          held = true; pressed = !this.wasActionHeldLastFrame(actionName); 
+        }
+        if (actionName === 'attack' && this.touchControls.isActionButtonPressed('attack')) { 
+          held = true; pressed = !this.wasActionHeldLastFrame(actionName); 
+        }
+        if (actionName === 'dash' && this.touchControls.isActionButtonPressed('dash')) { 
+          held = true; pressed = !this.wasActionHeldLastFrame(actionName); 
+        }
+      }
+
       // Update action state
       const prevState = this.actionStates.get(actionName);
       this.actionStates.set(actionName, {
@@ -494,11 +657,21 @@ export class InputManager {
     }
   }
 
+  /**
+   * Check if an action was held last frame (for edge detection with touch)
+   */
+  private wasActionHeldLastFrame(actionName: string): boolean {
+    const prevState = this.actionStates.get(actionName);
+    return prevState?.held ?? false;
+  }
+
   // -------------------------------------------------------------------------
   // GAMEPAD POLLING
   // -------------------------------------------------------------------------
 
   private pollGamepad(): void {
+    if (typeof navigator === 'undefined') return;
+    
     const gamepads = navigator.getGamepads();
 
     // Find connected gamepad
@@ -562,7 +735,6 @@ export class InputManager {
       });
     }
 
-    // Emit event
     EventBus.emit(EVENTS.KEY_DOWN, { code: event.code, key: event.key });
   }
 
@@ -635,6 +807,112 @@ export class InputManager {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // TOUCH/GESTURE HANDLERS
+  // -------------------------------------------------------------------------
+
+  private handleTouchStart(event: TouchEvent): void {
+    if (!this.enabled || !this.isTouchDevice) return;
+
+    const touch = event.touches[0];
+    if (!touch) return;
+
+    // Start tracking potential gesture
+    this.gestureState.startX = touch.clientX;
+    this.gestureState.startY = touch.clientY;
+    this.gestureState.startTime = Date.now();
+    this.gestureState.type = null;
+
+    // Set up long press detection
+    this.longPressTimer = window.setTimeout(() => {
+      this.gestureState.type = 'longpress';
+      EventBus.emit(EVENTS.GESTURE_LONGPRESS, { 
+        x: touch.clientX, 
+        y: touch.clientY 
+      });
+    }, 500);
+
+    // Double-tap detection
+    const now = Date.now();
+    if (now - this.lastTapTime < 300) {
+      this.tapCount++;
+      if (this.tapCount >= 2) {
+        EventBus.emit(EVENTS.GESTURE_DOUBLETAP, {
+          x: touch.clientX,
+          y: touch.clientY,
+        });
+        this.tapCount = 0;
+      }
+    } else {
+      this.tapCount = 1;
+    }
+    this.lastTapTime = now;
+  }
+
+  private handleTouchMove(event: TouchEvent): void {
+    if (!this.enabled || !this.isTouchDevice) return;
+
+    // Cancel long press if moved too far
+    if (event.touches.length > 0) {
+      const touch = event.touches[0];
+      const dx = Math.abs(touch.clientX - this.gestureState.startX);
+      const dy = Math.abs(touch.clientY - this.gestureState.startY);
+      
+      if (dx > 10 || dy > 10) {
+        if (this.longPressTimer) {
+          clearTimeout(this.longPressTimer);
+          this.longPressTimer = null;
+        }
+      }
+    }
+  }
+
+  private handleTouchEnd(event: TouchEvent): void {
+    if (!this.enabled || !this.isTouchDevice) return;
+
+    // Cancel long press timer
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+
+    if (event.changedTouches.length > 0) {
+      const touch = event.changedTouches[0];
+      this.gestureState.endX = touch.clientX;
+      this.gestureState.endY = touch.clientY;
+
+      const dx = this.gestureState.endX - this.gestureState.startX;
+      const dy = this.gestureState.endY - this.gestureState.startY;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      const duration = Date.now() - this.gestureState.startTime;
+
+      // Determine gesture type
+      if (distance < 10 && duration < 200) {
+        // Tap
+        this.gestureState.type = 'tap';
+        EventBus.emit(EVENTS.GESTURE_TAP, {
+          x: touch.clientX,
+          y: touch.clientY,
+        });
+      } else if (distance > 30 && duration < 500) {
+        // Swipe
+        this.gestureState.type = 'swipe';
+        
+        if (Math.abs(dx) > Math.abs(dy)) {
+          this.gestureState.direction = dx > 0 ? 'right' : 'left';
+        } else {
+          this.gestureState.direction = dy > 0 ? 'down' : 'up';
+        }
+
+        EventBus.emit(EVENTS.GESTURE_SWIPE, {
+          direction: this.gestureState.direction,
+          distance,
+          velocity: distance / duration,
+        });
+      }
+    }
+  }
+
   private handleGamepadConnected(event: GamepadEvent): void {
     console.log(`[InputManager] Gamepad connected: ${event.gamepad.id}`);
     this.gamepadIndex = event.gamepad.index;
@@ -686,6 +964,15 @@ export class InputManager {
     this.gamepadState.axes.clear();
     this.actionStates.clear();
     this.inputBuffer = [];
+    this.gestureState = {
+      type: null,
+      startX: 0,
+      startY: 0,
+      endX: 0,
+      endY: 0,
+      startTime: 0,
+      direction: null,
+    };
 
     for (const [name] of this.actions) {
       this.actionStates.set(name, {
@@ -710,6 +997,20 @@ export class InputManager {
     window.removeEventListener('gamepadconnected', this.handleGamepadConnected);
     window.removeEventListener('gamepaddisconnected', this.handleGamepadDisconnected);
 
+    // Remove touch listeners
+    if (typeof document !== 'undefined') {
+      const canvas = document.getElementById('chaos-trial-canvas');
+      if (canvas) {
+        canvas.removeEventListener('touchstart', this.handleTouchStart);
+        canvas.removeEventListener('touchmove', this.handleTouchMove);
+        canvas.removeEventListener('touchend', this.handleTouchEnd);
+      }
+    }
+
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+    }
+
     this.reset();
     console.log('[InputManager] Destroyed');
   }
@@ -728,9 +1029,12 @@ declare module '../utils/Constants' {
     MOUSE_MOVE: 'MOUSE_MOVE';
     GAMEPAD_CONNECTED: 'GAMEPAD_CONNECTED';
     GAMEPAD_DISCONNECTED: 'GAMEPAD_DISCONNECTED';
+    GESTURE_TAP: 'GESTURE_TAP';
+    GESTURE_SWIPE: 'GESTURE_SWIPE';
+    GESTURE_LONGPRESS: 'GESTURE_LONGPRESS';
+    GESTURE_DOUBLETAP: 'GESTURE_DOUBLETAP';
   }
 }
-
 (EVENTS as any).KEY_DOWN = 'KEY_DOWN';
 (EVENTS as any).KEY_UP = 'KEY_UP';
 (EVENTS as any).MOUSE_DOWN = 'MOUSE_DOWN';
@@ -738,6 +1042,10 @@ declare module '../utils/Constants' {
 (EVENTS as any).MOUSE_MOVE = 'MOUSE_MOVE';
 (EVENTS as any).GAMEPAD_CONNECTED = 'GAMEPAD_CONNECTED';
 (EVENTS as any).GAMEPAD_DISCONNECTED = 'GAMEPAD_DISCONNECTED';
+(EVENTS as any).GESTURE_TAP = 'GESTURE_TAP';
+(EVENTS as any).GESTURE_SWIPE = 'GESTURE_SWIPE';
+(EVENTS as any).GESTURE_LONGPRESS = 'GESTURE_LONGPRESS';
+(EVENTS as any).GESTURE_DOUBLETAP = 'GESTURE_DOUBLETAP';
 
 // ============================================================================
 // EXPORT SINGLETON

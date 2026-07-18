@@ -1,8 +1,8 @@
 /**
- * VictoryScene.ts - Victory Scene
+ * VictoryScene.ts - Victory Scene (Responsive Edition)
  * 
  * Displays when the player successfully completes a level.
- * Shows celebration effects, score breakdown, and progression options.
+ * Fully optimized for mobile, tablet, laptop, and desktop.
  * 
  * Features:
  * - Celebration particle confetti effect
@@ -11,10 +11,7 @@
  * - Total score display
  * - Next Level / Main Menu options
  * - Delayed stats reveal for dramatic effect
- * 
- * Controls:
- * - Arrow Up/Down: Select option (after delay)
- * - Space/Enter: Confirm selection (after delay)
+ * - Touch support for mobile navigation
  */
 
 import { BaseScene } from './BaseScene';
@@ -71,9 +68,12 @@ export class VictoryScene extends BaseScene {
   /** Celebration confetti particles */
   private particles: ConfettiParticle[] = [];
 
+  // Responsive state
+  private isMobile: boolean = false;
+  private isTablet: boolean = false;
+
   /**
    * Initialize the victory scene
-   * Sets up input handling
    */
   protected async onInitialize(): Promise<void> {
     this.inputManager = InputManager;
@@ -81,7 +81,6 @@ export class VictoryScene extends BaseScene {
 
   /**
    * Enter the victory scene with completion data
-   * @param data - Optional data containing score, coins, timeBonus
    */
   protected async onEnter(data?: any): Promise<void> {
     this.selectedOption = 0;
@@ -100,7 +99,7 @@ export class VictoryScene extends BaseScene {
     // Delay showing stats for dramatic effect
     setTimeout(() => {
       this.showStats = true;
-    }, 1500); // 1.5 second delay
+    }, 1500);
   }
 
   /**
@@ -110,14 +109,15 @@ export class VictoryScene extends BaseScene {
     this.particles = [];
     const colors = ['#ffd700', '#22c55e', '#3b82f6', '#f59e0b', '#ec4899'];
 
-    // Create 100 particles bursting from center
-    for (let i = 0; i < 100; i++) {
+    // Create particles bursting from center
+    const particleCount = this.isMobile ? 50 : 100;
+    for (let i = 0; i < particleCount; i++) {
       this.particles.push({
-        x: 480 + (Math.random() - 0.5) * 400, // Spread across center area
+        x: 480 + (Math.random() - 0.5) * 400,
         y: 270 + (Math.random() - 0.5) * 200,
-        vx: (Math.random() - 0.5) * 200,       // Horizontal velocity
-        vy: -Math.random() * 300 - 100,         // Upward burst
-        life: 1 + Math.random(),                // Random lifetime
+        vx: (Math.random() - 0.5) * 200,
+        vy: -Math.random() * 300 - 100,
+        life: 1 + Math.random(),
         color: colors[Math.floor(Math.random() * colors.length)],
       });
     }
@@ -125,21 +125,15 @@ export class VictoryScene extends BaseScene {
 
   /**
    * Update victory scene state each frame
-   * @param deltaTime - Time elapsed since last frame in seconds
    */
   public update(deltaTime: number): void {
     this.animTime += deltaTime;
 
     // Update confetti particles
     for (const p of this.particles) {
-      // Apply velocity
       p.x += p.vx * deltaTime;
       p.y += p.vy * deltaTime;
-      
-      // Apply gravity
       p.vy += 400 * deltaTime;
-      
-      // Decrease lifetime
       p.life -= deltaTime * 0.5;
     }
 
@@ -162,22 +156,41 @@ export class VictoryScene extends BaseScene {
         }
       }
     }
+
+    // Touch/gesture support for mobile
+    if (this.inputManager?.isTouchDeviceCheck() && this.showStats) {
+      const gesture = this.inputManager.getGestureState();
+      
+      if (gesture?.type === 'swipe' && (gesture.direction === 'up' || gesture.direction === 'down')) {
+        this.selectedOption = 1 - this.selectedOption;
+      }
+      
+      if (gesture?.type === 'tap') {
+        if (this.selectedOption === 0) {
+          this.nextLevel();
+        } else {
+          this.returnToMenu();
+        }
+      }
+    }
   }
 
   /**
-   * Render the victory screen
-   * @param context - Render context with canvas information
-   * @param _time - Timing data (unused, using animTime)
+   * Render the victory screen with responsive layout
    */
   public render(context: RenderContext, _time: TimeData): void {
     const ctx = context.context;
-    const w = context.screenWidth;
-    const h = context.screenHeight;
+    const w = context.width;
+    const h = context.height;
+
+    // Update responsive flags
+    this.isMobile = context.isMobile;
+    this.isTablet = context.isTablet;
 
     // Draw gradient background (green theme for victory)
     const bgGradient = ctx.createLinearGradient(0, 0, 0, h);
-    bgGradient.addColorStop(0, '#064e3b');   // Dark green
-    bgGradient.addColorStop(1, '#022c22');   // Very dark green
+    bgGradient.addColorStop(0, '#064e3b');
+    bgGradient.addColorStop(1, '#022c22');
     ctx.fillStyle = bgGradient;
     ctx.fillRect(0, 0, w, h);
 
@@ -186,24 +199,28 @@ export class VictoryScene extends BaseScene {
       ctx.globalAlpha = Math.min(1, p.life);
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, this.isMobile ? 3 : 4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // Calculate title scale animation (grows then pulses)
+    // Calculate title scale animation
     const scale = 1 + Math.min(this.animTime * 0.3, 0.2) * Math.sin(this.animTime * 3);
+
+    // Responsive title position and size
+    const titleY = this.isMobile ? h * 0.22 : 140;
+    const titleSize = this.isMobile ? 24 : (this.isTablet ? 42 : 52);
 
     // Draw "LEVEL COMPLETE!" title
     ctx.save();
-    ctx.translate(w / 2, 140);
+    ctx.translate(w / 2, titleY);
     ctx.scale(scale, scale);
 
     // Title glow effect
-    ctx.shadowColor = '#22c55e'; // Green glow
+    ctx.shadowColor = '#22c55e';
     ctx.shadowBlur = 30;
-    ctx.fillStyle = '#4ade80'; // Light green
-    ctx.font = 'bold 52px "Press Start 2P", monospace';
+    ctx.fillStyle = '#4ade80';
+    ctx.font = `bold ${titleSize}px "Press Start 2P", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('LEVEL COMPLETE!', 0, 0);
@@ -222,73 +239,125 @@ export class VictoryScene extends BaseScene {
 
     // Draw control hints (after delay)
     if (this.showStats) {
-      ctx.fillStyle = '#64748b'; // Slate
-      ctx.font = '14px "Press Start 2P", monospace';
+      const hintSize = this.isMobile ? 10 : 14;
+      ctx.fillStyle = '#64748b';
+      ctx.font = `${hintSize}px "Press Start 2P", monospace`;
       ctx.textAlign = 'center';
-      ctx.fillText('↑↓ Select  |  Enter Confirm', w / 2, h - 40);
+      ctx.fillText(
+        this.isMobile ? 'Tap to Select' : '↑↓ Select  |  Enter Confirm',
+        w / 2,
+        h - (this.isMobile ? 25 : 40)
+      );
     }
   }
 
   /**
    * Render the score statistics panel
-   * @param ctx - Canvas 2D context
-   * @param w - Screen width
-   * @param h - Screen height
    */
   private renderStatsPanel(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const panelY = 240;
+    const panelY = this.isMobile ? h * 0.38 : 240;
+    const panelWidth = this.isMobile ? w * 0.8 : 320;
+    const panelHeight = this.isMobile ? h * 0.32 : 180;
 
     // Panel background with rounded corners
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.roundRect(w / 2 - 160, panelY - 20, 320, 180, 10);
+    this.roundRect(
+      ctx,
+      w / 2 - panelWidth / 2,
+      panelY,
+      panelWidth,
+      panelHeight,
+      10
+    );
     ctx.fill();
 
     // Score breakdown text
-    ctx.fillStyle = '#e2e8f0'; // Light slate
-    ctx.font = '18px "Press Start 2P", monospace';
+    const statSize = this.isMobile ? 12 : 18;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `${statSize}px "Press Start 2P", monospace`;
     ctx.textAlign = 'center';
 
-    ctx.fillText(`Score: ${this.score}`, w / 2, panelY + 20);
-    ctx.fillText(`Time Bonus: +${this.timeBonus}`, w / 2, panelY + 55);
+    const lineSpacing = this.isMobile ? 26 : 35;
+    ctx.fillText(`Score: ${this.score}`, w / 2, panelY + lineSpacing);
+    ctx.fillText(`Time Bonus: +${this.timeBonus}`, w / 2, panelY + lineSpacing * 2);
 
     // Divider line
     ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(w / 2 - 120, panelY + 75);
-    ctx.lineTo(w / 2 + 120, panelY + 75);
+    ctx.moveTo(w / 2 - (this.isMobile ? panelWidth * 0.4 : 120), panelY + lineSpacing * 2.6);
+    ctx.lineTo(w / 2 + (this.isMobile ? panelWidth * 0.4 : 120), panelY + lineSpacing * 2.6);
     ctx.stroke();
 
     // Total score (highlighted)
-    ctx.fillStyle = '#ffd700'; // Gold
-    ctx.font = 'bold 24px "Press Start 2P", monospace';
-    ctx.fillText(`TOTAL: ${this.totalScore}`, w / 2, panelY + 115);
+    const totalSize = this.isMobile ? 16 : 24;
+    ctx.fillStyle = '#ffd700';
+    ctx.font = `bold ${totalSize}px "Press Start 2P", monospace`;
+    ctx.fillText(`TOTAL: ${this.totalScore}`, w / 2, panelY + lineSpacing * 3.3);
 
     // Menu options
     const options = ['NEXT LEVEL', 'MAIN MENU'];
-    const optionY = panelY + 155;
+    const optionY = panelY + panelHeight - (this.isMobile ? 35 : 40);
+    const optionSpacing = this.isMobile ? panelWidth * 0.45 : 130;
 
     for (let i = 0; i < options.length; i++) {
       const isSelected = i === this.selectedOption;
+      const optionX = w / 2 - optionSpacing / 2 + i * optionSpacing;
+      const fontSize = this.isMobile ? 11 : (isSelected ? 18 : 16);
 
       if (isSelected) {
         // Selection indicator
-        ctx.fillStyle = '#4ade80'; // Green
-        ctx.font = 'bold 18px "Press Start 2P", monospace';
-        ctx.fillText('▶ ', w / 2 - 70 + i * 130, optionY);
+        ctx.fillStyle = '#4ade80';
+        ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
+        
+        if (this.isMobile) {
+          // Highlight background on mobile
+          ctx.fillStyle = 'rgba(74, 222, 128, 0.2)';
+          this.roundRect(ctx, optionX - 45, optionY - 14, 90, 28, 6);
+          ctx.fill();
+          
+          ctx.fillStyle = '#4ade80';
+          ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
+          ctx.fillText('▶ ', optionX - 38, optionY);
+        } else {
+          ctx.fillText('▶ ', optionX - 70, optionY);
+        }
       } else {
-        // Unselected styling
-        ctx.fillStyle = '#94a3b8'; // Slate
-        ctx.font = '16px "Press Start 2P", monospace';
+        ctx.fillStyle = '#94a3b8';
       }
 
-      // Option text (positioned based on index)
-      ctx.fillText(options[i], w / 2 + (i === 0 ? -20 : 20), optionY);
+      // Option text
+      ctx.font = `${fontSize}px "Press Start 2P", monospace`;
+      ctx.fillText(options[i], this.isMobile ? optionX : optionX + (i === 0 ? -20 : 20), optionY);
     }
   }
 
   /**
+   * Helper to draw rounded rectangle
+   */
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    radius: number
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + width - radius, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+    ctx.lineTo(x + width, y + height - radius);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+    ctx.lineTo(x + radius, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  /**
    * Proceed to the next level
-   * Emits next level request event and changes state to PLAYING
    */
   private nextLevel(): void {
     EventBus.emit(EVENTS.NEXT_LEVEL_REQUEST);
@@ -297,7 +366,6 @@ export class VictoryScene extends BaseScene {
 
   /**
    * Return to the main menu
-   * Changes state to MENU
    */
   private returnToMenu(): void {
     GameStateManager.changeState(GameState.MENU);
@@ -305,7 +373,6 @@ export class VictoryScene extends BaseScene {
 
   /**
    * Get scene name for debugging
-   * @returns 'VictoryScene'
    */
   public getName(): string {
     return 'VictoryScene';
@@ -316,10 +383,10 @@ export class VictoryScene extends BaseScene {
 declare module '../utils/Constants' {
   interface EventsType {
     NEXT_LEVEL_REQUEST: 'NEXT_LEVEL_REQUEST';
+    GAME_RESTART: 'GAME_RESTART';
   }
 }
-
-// Register additional event constant
 (EVENTS as any).NEXT_LEVEL_REQUEST = 'NEXT_LEVEL_REQUEST';
+(EVENTS as any).GAME_RESTART = 'GAME_RESTART';
 
 export default VictoryScene;

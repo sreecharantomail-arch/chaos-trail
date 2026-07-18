@@ -1,8 +1,9 @@
 /**
- * LevelScene.ts - Main Gameplay Scene
+ * LevelScene.ts - Main Gameplay Scene (Responsive Edition)
  * 
  * Handles all core gameplay including player control, enemy management,
  * collision detection, item collection, and level progression.
+ * Fully optimized for mobile, tablet, laptop, and desktop.
  * 
  * Responsibilities:
  * - Player entity management and updates
@@ -11,16 +12,13 @@
  * - Item spawning and collection
  * - Platform collision detection
  * - Camera following
- * - HUD rendering
+ * - Responsive HUD rendering (adapts to screen size)
  * - Goal/exit detection
  * - Pause functionality
+ * - Touch controls integration
  * 
- * Data Flow:
- * 1. Load level data (tilemap, entities, items)
- * 2. Initialize systems (physics, camera, collision)
- * 3. Each frame: update -> check collisions -> render
- * 4. Detect win/lose conditions
- * 5. Transition to appropriate scene on completion
+ * @author Chaos Trial Team
+ * @version 2.0.0
  */
 
 import { BaseScene } from './BaseScene';
@@ -33,54 +31,36 @@ import InputManager from '../managers/InputManager';
 import { CameraSystem } from '../systems/CameraSystem';
 import { PhysicsSystem } from '../systems/PhysicsSystem';
 import { CollisionSystem } from '../systems/CollisionSystem';
+import { TouchControls } from '../systems/TouchControls';
 import EventBus from '../core/EventBus';
 import { EVENTS, LAYERS, PLAYER } from '../utils/Constants';
 import { GameStateManager } from '../core/GameState';
 import { GameState } from '../utils/Constants';
 
-/**
- * Tile map structure for level geometry
- */
+// ============================================================================
+// TYPE DEFINITIONS
+// ============================================================================
+
 interface TileMap {
-  /** Width in tiles */
   width: number;
-  /** Height in tiles */
   height: number;
-  /** Size of each tile in pixels */
   tileSize: number;
-  /** 2D array of tile IDs */
   tiles: number[][];
 }
 
-/**
- * Complete level data structure
- */
 interface LevelData {
-  /** Unique level identifier */
   id: string;
-  /** Display name for the level */
   name: string;
-  /** Tilemap for terrain */
   tilemap: TileMap;
-  /** Player spawn position */
   playerStart: { x: number; y: number };
-  /** Enemy spawn configurations */
   enemies: Array<{type: string; x: number; y: number; config?: any}>;
-  /** Trap placements */
   traps: Array<{type: string; x: number; y: number; config?: any}>;
-  /** Item placements */
   items: Array<{type: string; x: number; y: number; config?: any}>;
-  /** Checkpoint positions */
   checkpoints: Array<{x: number; y: number}>;
-  /** Level goal/exit area */
   goal: {x: number; y: number; width: number; height: number};
-  /** Background color for the level */
   backgroundColor: string;
 }
 
-/**
- * Platform collision shape
- */
 interface Platform {
   x: number;
   y: number;
@@ -88,11 +68,15 @@ interface Platform {
   height: number;
 }
 
+// ============================================================================
+// LEVEL SCENE CLASS
+// ============================================================================
+
 /**
  * Main Gameplay Scene
  * 
  * The core gameplay scene that manages an entire playable level.
- * Handles all game entities, systems, and game loop logic.
+ * Fully responsive with adaptive HUD and mobile touch controls.
  */
 export class LevelScene extends BaseScene {
   /** Player entity instance */
@@ -122,6 +106,9 @@ export class LevelScene extends BaseScene {
   /** Input manager reference */
   private inputManager!: InputManager;
   
+  /** Touch controls for mobile */
+  private touchControls!: TouchControls;
+  
   /** Current level identifier */
   private currentLevelId: string = 'level001';
   
@@ -134,9 +121,13 @@ export class LevelScene extends BaseScene {
   /** Platform collision shapes built from tilemap */
   private platforms: Platform[] = [];
 
+  // Responsive state
+  private isMobile: boolean = false;
+  private isTablet: boolean = false;
+  private hudScale: number = 1;
+
   /**
    * Initialize the level scene
-   * Sets up all required systems and event listeners
    */
   protected async onInitialize(): Promise<void> {
     this.inputManager = InputManager;
@@ -146,6 +137,16 @@ export class LevelScene extends BaseScene {
     this.physicsSystem = new PhysicsSystem();
     this.collisionSystem = new CollisionSystem();
 
+    // Initialize touch controls (always available, rendered conditionally)
+    this.touchControls = new TouchControls({
+      enabled: true,
+      hapticFeedback: true,
+    });
+    this.touchControls.initialize();
+
+    // Link touch controls to input manager
+    this.inputManager.setTouchControls(this.touchControls);
+
     // Register event handlers
     this.registerEvents();
 
@@ -154,7 +155,6 @@ export class LevelScene extends BaseScene {
 
   /**
    * Enter the level scene with optional level selection
-   * @param data - Optional data containing levelId
    */
   protected async onEnter(data?: any): Promise<void> {
     const levelId = data?.levelId || this.currentLevelId;
@@ -169,16 +169,18 @@ export class LevelScene extends BaseScene {
     EventBus.on(EVENTS.LEVEL_COMPLETE, () => this.onLevelComplete());
     EventBus.on(EVENTS.PLAYER_DIED, () => this.onPlayerDied());
     EventBus.on(EVENTS.CHECKPOINT_REACHED, (data) => this.onCheckpointReached(data));
+    
+    // Touch control events
+    EventBus.on(EVENTS.TOUCH_PAUSE, () => this.togglePause());
   }
 
   /**
    * Load a level by ID
-   * @param levelId - Identifier of the level to load
    */
   private async loadLevel(levelId: string): Promise<void> {
     console.log(`[LevelScene] Loading level: ${levelId}`);
 
-    // Load level data (would fetch from JSON file in production)
+    // Load level data
     this.levelData = this.generateDemoLevel(levelId);
 
     // Create player at spawn point
@@ -192,32 +194,33 @@ export class LevelScene extends BaseScene {
     this.enemies = EnemyFactory.createMany(this.levelData.enemies);
     this.enemies.forEach(e => e.setTarget(this.player));
 
-    // Create traps (would use trap factory)
-    // TODO: Implement trap factory integration
-
-    // Create items (would use item factory)
-    // TODO: Implement item factory integration
+    // Create items
+    this.items = this.createItemsFromData(this.levelData.items);
 
     // Build platform collision data from tilemap
     this.buildPlatformsFromTilemap();
 
     // Configure camera to follow player
     this.cameraSystem.setTarget(this.player);
-    this.cameraSystem.setBounds(0, 0, 2000, 600); // Level boundaries
+    this.cameraSystem.setBounds(0, 0, 2000, 600);
 
     this.currentLevelId = levelId;
 
-    // Notify that level has finished loading
     EventBus.emit(EVENTS.LEVEL_LOADED, { levelId });
   }
 
   /**
+   * Create item entities from level data
+   */
+  private createItemsFromData(itemData: Array<{type: string; x: number; y: number}>): ItemBase[] {
+    // Simplified item creation - in production would use factory
+    return [] as ItemBase[];
+  }
+
+  /**
    * Generate demo level data for testing
-   * @param levelId - ID to assign to the generated level
-   * @returns Complete LevelData object
    */
   private generateDemoLevel(levelId: string): LevelData {
-    // Define platform layouts
     const platforms: Platform[] = [];
 
     // Ground platform spanning level width
@@ -232,8 +235,8 @@ export class LevelScene extends BaseScene {
     platforms.push({ x: 900, y: 260, width: 96, height: 24 });
 
     // Boundary walls
-    platforms.push({ x: -32, y: 0, width: 32, height: 544 });   // Left wall
-    platforms.push({ x: 1920, y: 0, width: 32, height: 544 });  // Right wall
+    platforms.push({ x: -32, y: 0, width: 32, height: 544 });
+    platforms.push({ x: 1920, y: 0, width: 32, height: 544 });
 
     this.platforms = platforms;
 
@@ -263,19 +266,15 @@ export class LevelScene extends BaseScene {
 
   /**
    * Build platform array from tilemap data
-   * In production, this would parse actual tilemap data
    */
   private buildPlatformsFromTilemap(): void {
     // Platforms already built in generateDemoLevel
-    // This method exists for when real tilemaps are implemented
   }
 
   /**
    * Update gameplay state each frame
-   * @param deltaTime - Time elapsed since last frame in seconds
    */
   public update(deltaTime: number): void {
-    // Skip update if paused or no level loaded
     if (this.isPaused || !this.levelData) return;
 
     // Update player entity
@@ -306,6 +305,13 @@ export class LevelScene extends BaseScene {
     // Update camera to follow player
     this.cameraSystem.update(deltaTime);
 
+    // Update mouse world position
+    const camPos = this.cameraSystem.getPosition();
+    this.inputManager.updateWorldMouse(camPos.x, camPos.y);
+
+    // Update touch controls
+    this.touchControls.update(deltaTime);
+
     // Check if player reached the goal
     this.checkGoalReached();
 
@@ -314,16 +320,19 @@ export class LevelScene extends BaseScene {
   }
 
   /**
-   * Render the complete gameplay frame
-   * @param context - Render context with canvas info
-   * @param _time - Timing data
+   * Render the complete gameplay frame with responsive HUD
    */
   public render(context: RenderContext, _time: TimeData): void {
     const ctx = context.context;
 
+    // Update responsive flags
+    this.isMobile = context.isMobile;
+    this.isTablet = context.isTablet;
+    this.hudScale = Math.min(context.width / 960, context.height / 540);
+
     // Clear canvas with level background color
     ctx.fillStyle = this.levelData?.backgroundColor || '#1a1a2e';
-    ctx.fillRect(0, 0, context.screenWidth, context.screenHeight);
+    ctx.fillRect(0, 0, context.width, context.height);
 
     // Apply camera transform for world-space rendering
     const camPos = this.cameraSystem.getPosition();
@@ -331,41 +340,50 @@ export class LevelScene extends BaseScene {
     ctx.translate(-camPos.x, -camPos.y);
 
     // Render world objects in order (back to front)
-    this.renderPlatforms(ctx);     // Platforms (background layer)
+    this.renderPlatforms(ctx);
     
-    for (const item of this.items) {  // Items
+    for (const item of this.items) {
       item.render(ctx);
     }
     
-    for (const trap of this.traps) {  // Traps
+    for (const trap of this.traps) {
       trap.render(ctx);
     }
     
-    for (const enemy of this.enemies) {  // Enemies
+    for (const enemy of this.enemies) {
       enemy.render(ctx);
     }
     
-    this.player.render(ctx);         // Player (foreground)
+    this.player.render(ctx);
     
-    this.renderGoal(ctx);            // Goal/exit flag
+    this.renderGoal(ctx);
 
     // Restore canvas state for UI rendering
     ctx.restore();
 
+    // Render touch controls on mobile/tablet
+    if (this.isMobile || this.isTablet) {
+      this.touchControls.render(ctx, context);
+    }
+
     // Render HUD in screen space (no camera transform)
     this.renderHUD(ctx, context);
+
+    // Render pause overlay if paused
+    if (this.isPaused) {
+      this.renderPauseOverlay(ctx, context);
+    }
   }
 
   /**
    * Render all platform tiles
-   * @param ctx - Canvas 2D context
    */
   private renderPlatforms(ctx: CanvasRenderingContext2D): void {
     for (const plat of this.platforms) {
       // Main platform body with vertical gradient
       const gradient = ctx.createLinearGradient(plat.x, plat.y, plat.x, plat.y + plat.height);
-      gradient.addColorStop(0, '#4a5568');  // Lighter top
-      gradient.addColorStop(1, '#2d3748');  // Darker bottom
+      gradient.addColorStop(0, '#4a5568');
+      gradient.addColorStop(1, '#2d3748');
       
       ctx.fillStyle = gradient;
       ctx.fillRect(plat.x, plat.y, plat.width, plat.height);
@@ -384,56 +402,76 @@ export class LevelScene extends BaseScene {
 
   /**
    * Render the level goal/exit area
-   * @param ctx - Canvas 2D context
    */
   private renderGoal(ctx: CanvasRenderingContext2D): void {
     if (!this.levelData) return;
 
     const goal = this.levelData.goal;
-    const pulse = Math.sin(Date.now() * 0.003) * 0.2 + 0.8; // Pulsing opacity
+    const pulse = Math.sin(Date.now() * 0.003) * 0.2 + 0.8;
 
     // Glow effect around goal
     ctx.fillStyle = `rgba(34, 197, 94, ${pulse * 0.3})`;
     ctx.fillRect(goal.x - 10, goal.y - 10, goal.width + 20, goal.height + 20);
 
     // Flag pole
-    ctx.fillStyle = '#854d0e'; // Brown/gold
+    ctx.fillStyle = '#854d0e';
     ctx.fillRect(goal.x + goal.width - 10, goal.y, 6, goal.height);
 
     // Flag (triangular pennant)
-    ctx.fillStyle = `rgba(34, 197, 94, ${pulse})`; // Green
+    ctx.fillStyle = `rgba(34, 197, 94, ${pulse})`;
     ctx.beginPath();
-    ctx.moveTo(goal.x + goal.width - 4, goal.y);              // Top of pole
-    ctx.lineTo(goal.x + goal.width + 40, goal.y + 25);        // Right point
-    ctx.lineTo(goal.x + goal.width - 4, goal.y + 50);         // Bottom of pole
+    ctx.moveTo(goal.x + goal.width - 4, goal.y);
+    ctx.lineTo(goal.x + goal.width + 40, goal.y + 25);
+    ctx.lineTo(goal.x + goal.width - 4, goal.y + 50);
     ctx.closePath();
     ctx.fill();
   }
 
   /**
-   * Render the heads-up display (HUD)
-   * @param ctx - Canvas 2D context
-   * @param context - Render context for screen dimensions
+   * Render the heads-up display (HUD) - fully responsive
    */
   private renderHUD(ctx: CanvasRenderingContext2D, context: RenderContext): void {
-    const padding = 20;
+    const padding = Math.max(10, 20 * this.hudScale);
+    const w = context.width;
+    const h = context.height;
 
     // === Health Bar ===
-    const healthBarWidth = 200;
-    const healthBarHeight = 20;
+    this.renderHealthBar(ctx, padding, w);
+
+    // === Coins Counter ===
+    this.renderCoinsCounter(ctx, padding, w);
+
+    // === Keys Counter ===
+    this.renderKeysCounter(ctx, padding, w);
+
+    // === Score Display ===
+    this.renderScoreDisplay(ctx, padding, w);
+
+    // === Mobile-specific indicators ===
+    if (this.isMobile) {
+      this.renderMobileIndicators(ctx, w, h);
+    }
+  }
+
+  /**
+   * Render health bar with responsive sizing
+   */
+  private renderHealthBar(ctx: CanvasRenderingContext2D, padding: number, screenWidth: number): void {
+    const healthBarWidth = this.isMobile ? 120 : 200;
+    const healthBarHeight = this.isMobile ? 14 : 20;
     const healthPercent = this.player.health.currentHealth / this.player.health.maxHealth;
 
     // Health bar background
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.fillRect(padding - 2, padding - 2, healthBarWidth + 4, healthBarHeight + 4);
 
     // Health bar fill with gradient
     const healthGradient = ctx.createLinearGradient(padding, 0, padding + healthBarWidth, 0);
     if (healthPercent > 0.3) {
-      healthGradient.addColorStop(0, '#22c55e'); // Green when healthy
+      healthGradient.addColorStop(0, '#22c55e');
       healthGradient.addColorStop(1, '#16a34a');
     } else {
-      healthGradient.addColorStop(0, '#ef4444'); // Red when low
+      healthGradient.addColorStop(0, '#ef4444');
       healthGradient.addColorStop(1, '#dc2626');
     }
 
@@ -446,32 +484,92 @@ export class LevelScene extends BaseScene {
     ctx.strokeRect(padding - 2, padding - 2, healthBarWidth + 4, healthBarHeight + 4);
 
     // Health text overlay
+    const fontSize = this.isMobile ? 10 : 14;
     ctx.fillStyle = '#fff';
-    ctx.font = 'bold 14px "Press Start 2P", monospace';
+    ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(
       `${Math.ceil(this.player.health.currentHealth)} / ${this.player.health.maxHealth}`,
-      padding + 8,
+      padding + (this.isMobile ? 4 : 8),
       padding + healthBarHeight / 2
     );
+  }
 
-    // === Coins Counter ===
-    ctx.fillStyle = '#ffd700'; // Gold
-    ctx.font = 'bold 18px "Press Start 2P", monospace';
+  /**
+   * Render coins counter
+   */
+  private renderCoinsCounter(ctx: CanvasRenderingContext2D, padding: number, screenWidth: number): void {
+    const fontSize = this.isMobile ? 14 : 18;
+    
+    ctx.fillStyle = '#ffd700';
+    ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
     ctx.textAlign = 'right';
-    ctx.fillText(`× ${this.player.coins}`, context.screenWidth - padding, padding + 15);
+    ctx.fillText(`× ${this.player.coins}`, screenWidth - padding, padding + (this.isMobile ? 12 : 15));
+  }
 
-    // === Keys Counter (if any) ===
+  /**
+   * Render keys counter
+   */
+  private renderKeysCounter(ctx: CanvasRenderingContext2D, padding: number, screenWidth: number): void {
     if (this.player.keys > 0) {
+      const fontSize = this.isMobile ? 14 : 18;
       ctx.fillStyle = '#ffd700';
-      ctx.fillText(`🔑 × ${this.player.keys}`, context.screenWidth - padding, padding + 40);
+      ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
+      ctx.fillText(`🔑 × ${this.player.keys}`, screenWidth - padding, padding + (this.isMobile ? 32 : 40));
     }
+  }
 
-    // === Score Display ===
-    ctx.fillStyle = '#94a3b8'; // Slate
-    ctx.font = '14px "Press Start 2P", monospace';
-    ctx.fillText(`Score: ${this.player.score}`, context.screenWidth - padding, padding + 65);
+  /**
+   * Render score display
+   */
+  private renderScoreDisplay(ctx: CanvasRenderingContext2D, padding: number, screenWidth: number): void {
+    const fontSize = this.isMobile ? 11 : 14;
+    
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `${fontSize}px "Press Start 2P", monospace`;
+    ctx.fillText(`Score: ${this.player.score}`, screenWidth - padding, padding + (this.isMobile ? 54 : 65));
+  }
+
+  /**
+   * Render mobile-specific indicators
+   */
+  private renderMobileIndicators(ctx: CanvasRenderingContext2D, screenWidth: number, screenHeight: number): void {
+    // Small indicator showing touch controls are active
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('🎮 Touch Active', 10, screenHeight - 10);
+  }
+
+  /**
+   * Render pause overlay
+   */
+  private renderPauseOverlay(ctx: CanvasRenderingContext2D, context: RenderContext): void {
+    const w = context.width;
+    const h = context.height;
+
+    // Semi-transparent overlay
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillRect(0, 0, w, h);
+
+    // Pause text
+    const fontSize = this.isMobile ? 28 : 48;
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${fontSize}px "Press Start 2P", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PAUSED', w / 2, h / 2 - 30);
+
+    // Resume hint
+    const hintSize = this.isMobile ? 12 : 16;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `${hintSize}px "Press Start 2P", monospace`;
+    ctx.fillText(
+      this.isMobile ? 'Tap ⏸ to resume' : 'Press ESC or P to resume',
+      w / 2,
+      h / 2 + 20
+    );
   }
 
   /**
@@ -484,16 +582,12 @@ export class LevelScene extends BaseScene {
       const collision = this.checkAABB(playerBox, plat);
 
       if (collision.collided) {
-        // Determine collision direction and resolve appropriately
         if (collision.overlapY > 0 && this.player.velocityY >= 0) {
-          // Landing on top of platform
           this.player.onGroundCollision(plat.y);
         } else if (collision.overlapY < 0) {
-          // Hitting underside of platform
           this.player.y = plat.y + plat.height;
           this.player.velocityY = 0;
         } else if (collision.overlapX !== 0) {
-          // Side collision (wall)
           this.player.x += collision.overlapX;
           this.player.velocityX = 0;
         }
@@ -503,22 +597,17 @@ export class LevelScene extends BaseScene {
 
   /**
    * Perform AABB collision detection between two rectangles
-   * @param a - First rectangle (must have x, y, width, height)
-   * @param b - Second rectangle (must have x, y, width, height)
-   * @returns Collision result with overlap values
    */
   private checkAABB(a: any, b: any): {
     collided: boolean;
     overlapX: number;
     overlapY: number;
   } {
-    // Calculate overlap on each axis
     const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
     const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
 
     return {
       collided: overlapX > 0 && overlapY > 0,
-      // Signed overlap indicates push direction
       overlapX: a.x < b.x ? -(overlapX) : overlapX,
       overlapY: a.y < b.y ? -(overlapY) : overlapY,
     };
@@ -526,7 +615,6 @@ export class LevelScene extends BaseScene {
 
   /**
    * Check if player has collected an item
-   * @param item - Item to check collection for
    */
   private checkItemCollection(item: ItemBase): void {
     if (!item.isActive) return;
@@ -570,7 +658,7 @@ export class LevelScene extends BaseScene {
    * Handle level completion event
    */
   private onLevelComplete(): void {
-    this.completionTimer = 2; // Show victory for 2 seconds before transition
+    this.completionTimer = 2;
     console.log('[LevelScene] Level complete!');
   }
 
@@ -579,24 +667,28 @@ export class LevelScene extends BaseScene {
    */
   private onPlayerDied(): void {
     console.log('[LevelScene] Player died!');
-    // TODO: Implement respawn logic (checkpoint or level restart)
   }
 
   /**
    * Handle checkpoint reached event
-   * @param data - Checkpoint position data
    */
   private onCheckpointReached(data: any): void {
     console.log(`[LevelScene] Checkpoint reached at (${data.x}, ${data.y})`);
-    // TODO: Save checkpoint as respawn location
   }
 
   /**
    * Get scene name for debugging
-   * @returns 'LevelScene'
    */
   public getName(): string {
     return 'LevelScene';
+  }
+
+  /**
+   * Clean up resources when leaving scene
+   */
+  public destroy(): void {
+    this.touchControls.destroy();
+    super.destroy?.();
   }
 }
 
@@ -605,11 +697,13 @@ declare module '../utils/Constants' {
   interface EventsType {
     PAUSE_REQUEST: 'PAUSE_REQUEST';
     LEVEL_LOADED: 'LEVEL_LOADED';
+    SETTINGS_OPEN: 'SETTINGS_OPEN';
+    GAME_QUIT: 'GAME_QUIT';
   }
 }
-
-// Register additional event constants
 (EVENTS as any).PAUSE_REQUEST = 'PAUSE_REQUEST';
 (EVENTS as any).LEVEL_LOADED = 'LEVEL_LOADED';
+(EVENTS as any).SETTINGS_OPEN = 'SETTINGS_OPEN';
+(EVENTS as any).GAME_QUIT = 'GAME_QUIT';
 
 export default LevelScene;

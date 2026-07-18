@@ -1,16 +1,20 @@
 /**
- * Engine.ts - Game Engine Core
+ * Engine.ts - Game Engine Core (Responsive Edition)
  * 
  * Main game loop, rendering, and timing system.
- * Handles:
+ * Fully optimized for mobile, tablet, laptop, and desktop.
+ * 
+ * Features:
  * - Fixed timestep game loop
- * - Canvas management
+ * - Responsive canvas management (auto-scales to any screen)
+ * - Device detection and optimization
  * - Delta time calculation
  * - FPS tracking
- * - Scene management
+ * - High DPI support
+ * - Orientation change handling
  * 
  * @author Chaos Trial Team
- * @version 1.0.0
+ * @version 2.0.0
  */
 
 import { CANVAS } from '../utils/Constants';
@@ -48,10 +52,47 @@ export interface RenderContext {
   scale: number;
   offsetX: number;
   offsetY: number;
+  devicePixelRatio: number;
+  isMobile: boolean;
+  isTablet: boolean;
+  safeAreaTop: number;
+  safeAreaBottom: number;
+  safeAreaLeft: number;
+  safeAreaRight: number;
 }
 
 type UpdateCallback = (time: TimeData) => void;
 type RenderCallback = (context: RenderContext, time: TimeData) => void;
+
+// ============================================================================
+// DEVICE DETECTION UTILITIES
+// ============================================================================
+
+function getDeviceType(): { isMobile: boolean; isTablet: boolean } {
+  if (typeof window === 'undefined') return { isMobile: false, isTablet: false };
+  
+  const ua = navigator.userAgent.toLowerCase();
+  const isMobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(ua) && 
+                   window.innerWidth < 768;
+  const isTablet = (/ipad|android(?!.*mobile)/i.test(ua) || 
+                    (window.innerWidth >= 768 && window.innerWidth < 1024));
+  
+  return { isMobile, isTablet };
+}
+
+function getSafeAreas(): { top: number; bottom: number; left: number; right: number } {
+  if (typeof window === 'undefined' || !window.CSS?.supports('padding-top: env(safe-area-inset-top)')) {
+    return { top: 0, bottom: 0, left: 0, right: 0 };
+  }
+  
+  // These will be 0 on devices without notches
+  return {
+    top: parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0,
+    bottom: parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sab')) || 0,
+    left: parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sal')) || 0,
+    right: parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sar')) || 0,
+  };
+}
 
 // ============================================================================
 // ENGINE CLASS
@@ -59,6 +100,7 @@ type RenderCallback = (context: RenderContext, time: TimeData) => void;
 
 /**
  * Core game engine managing the main loop and rendering.
+ * Fully responsive and optimized for all device types.
  */
 export class Engine {
   private static instance: Engine | null = null;
@@ -96,6 +138,11 @@ export class Engine {
 
   // Bound handlers for proper cleanup
   private boundResizeHandler: () => void;
+  private boundOrientationHandler: () => void;
+
+  // Device info
+  private deviceInfo: { isMobile: boolean; isTablet: boolean } = { isMobile: false, isTablet: false };
+  private devicePixelRatio: number = 1;
 
   // -------------------------------------------------------------------------
   // CONSTRUCTOR & SINGLETON
@@ -110,6 +157,10 @@ export class Engine {
     };
 
     this.time.fixedDeltaTime = this.config.fixedTimeStep;
+    
+    // Bind handlers
+    this.boundResizeHandler = this.handleResize.bind(this);
+    this.boundOrientationHandler = this.handleOrientationChange.bind(this);
   }
 
   /**
@@ -148,7 +199,6 @@ export class Engine {
       if (existingCanvas instanceof HTMLCanvasElement) {
         canvas = existingCanvas;
       } else {
-        // Canvas not found - create it dynamically
         console.warn(`[Engine] Canvas "${canvasId}" not found, creating new canvas`);
         canvas = document.createElement('canvas');
         canvas.id = canvasId;
@@ -161,16 +211,29 @@ export class Engine {
     }
 
     this.canvas = canvas;
-    this.context = canvas.getContext('2d')!;
+    this.context = canvas.getContext('2d', {
+      alpha: false,
+      desynchronized: true, // Better performance on mobile
+      powerPreference: 'high-performance',
+    })!;
+
+    // Detect device type
+    this.deviceInfo = getDeviceType();
+    
+    // Get device pixel ratio for sharp rendering
+    this.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2); // Cap at 2x for performance
 
     // Set initial size
     this.resize();
 
-    // Setup resize handler (store bound reference for proper cleanup)
-    this.boundResizeHandler = this.resize.bind(this);
+    // Setup resize handler
     window.addEventListener('resize', this.boundResizeHandler);
+    window.addEventListener('orientationchange', this.boundOrientationHandler);
 
-    console.log('[Engine] Initialized');
+    // Prevent default touch behaviors on canvas
+    this.setupTouchPrevention();
+
+    console.log(`[Engine] Initialized - Mobile: ${this.deviceInfo.isMobile}, Tablet: ${this.deviceInfo.isTablet}, DPR: ${this.devicePixelRatio}`);
     
     EventBus.emit(EVENTS.ENGINE_READY);
     
@@ -178,7 +241,52 @@ export class Engine {
   }
 
   /**
+   * Prevent default touch behaviors that interfere with gameplay
+   */
+  private setupTouchPrevention(): void {
+    if (!this.canvas) return;
+
+    // Prevent context menu on long press
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    
+    // Prevent default touch actions (scrolling, zooming)
+    this.canvas.style.touchAction = 'none';
+    this.canvas.style.webkitTouchCallout = 'none';
+    this.canvas.style.webkitUserSelect = 'none';
+    this.canvas.style.userSelect = 'none';
+  }
+
+  /**
+   * Handle resize events with debouncing for mobile
+   */
+  private handleResize(): void {
+    // Debounce resize for mobile (orientation changes can fire multiple times)
+    clearTimeout((this as any).resizeTimeout);
+    (this as any).resizeTimeout = setTimeout(() => {
+      this.resize();
+    }, this.deviceInfo.isMobile ? 100 : 16);
+  }
+
+  /**
+   * Handle orientation change
+   */
+  private handleOrientationChange(): void {
+    // Delay resize to allow browser to complete orientation change
+    setTimeout(() => {
+      this.deviceInfo = getDeviceType();
+      this.resize();
+      
+      EventBus.emit(EVENTS.ORIENTATION_CHANGE, {
+        isPortrait: window.innerHeight > window.innerWidth,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    }, 200);
+  }
+
+  /**
    * Resize canvas to fit container while maintaining aspect ratio
+   * Fully responsive - works on all screen sizes
    */
   public resize(): void {
     if (!this.canvas || !this.context) return;
@@ -187,44 +295,73 @@ export class Engine {
     const containerWidth = container.clientWidth || window.innerWidth;
     const containerHeight = container.clientHeight || window.innerHeight;
 
-    // Target aspect ratio
-    const targetAspect = ConfigManager.game.canvasWidth / ConfigManager.game.canvasHeight;
-    const containerAspect = containerWidth / containerHeight;
+    // Get safe areas for notch devices
+    const safeAreas = getSafeAreas();
 
-    let width: number;
-    let height: number;
+    // Available space (accounting for safe areas)
+    const availableWidth = containerWidth - safeAreas.left - safeAreas.right;
+    const availableHeight = containerHeight - safeAreas.top - safeAreas.bottom;
+
+    // Target aspect ratio (16:9 standard, but adaptable)
+    const targetAspect = ConfigManager.game.canvasWidth / ConfigManager.game.canvasHeight;
+    const containerAspect = availableWidth / availableHeight;
+
+    let renderWidth: number;
+    let renderHeight: number;
+    let canvasCSSWidth: number;
+    let canvasCSSHeight: number;
 
     if (containerAspect > targetAspect) {
-      height = containerHeight;
-      width = height * targetAspect;
+      // Container is wider than needed - fit to height
+      renderHeight = availableHeight;
+      renderWidth = renderHeight * targetAspect;
+      canvasCSSHeight = availableHeight;
+      canvasCSSWidth = renderWidth;
     } else {
-      width = containerWidth;
-      height = width / targetAspect;
+      // Container is taller than needed - fit to width
+      renderWidth = availableWidth;
+      renderHeight = renderWidth / targetAspect;
+      canvasCSSWidth = availableWidth;
+      canvasCSSHeight = renderHeight;
     }
 
-    // Apply CSS size
-    this.canvas.style.width = `${width}px`;
-    this.canvas.style.height = `${height}px`;
+    // Apply CSS size (visual size)
+    this.canvas.style.width = `${canvasCSSWidth}px`;
+    this.canvas.style.height = `${canvasCSSHeight}px`;
+    this.canvas.style.position = 'absolute';
+    this.canvas.style.left = `${(containerWidth - canvasCSSWidth) / 2 + safeAreas.left}px`;
+    this.canvas.style.top = `${(containerHeight - canvasCSSHeight) / 2 + safeAreas.top}px`;
 
-    // Set actual pixel size (for crisp rendering)
-    const scale = Math.min(
-      width / ConfigManager.game.canvasWidth,
-      height / ConfigManager.game.canvasHeight
+    // Calculate scale factor
+    const baseScale = Math.min(
+      canvasCSSWidth / ConfigManager.game.canvasWidth,
+      canvasCSSHeight / ConfigManager.game.canvasHeight
     );
 
-    this.canvas.width = ConfigManager.game.canvasWidth * scale;
-    this.canvas.height = ConfigManager.game.canvasHeight * scale;
+    // Apply device pixel ratio for crisp rendering (but cap for performance)
+    const finalScale = Math.max(0.5, Math.min(baseScale * this.devicePixelRatio, 4));
+
+    // Set actual pixel size (for crisp rendering)
+    this.canvas.width = Math.floor(ConfigManager.game.canvasWidth * finalScale);
+    this.canvas.height = Math.floor(ConfigManager.game.canvasHeight * finalScale);
+
+    // Scale context to match logical coordinates
+    this.context.setTransform(finalScale, 0, 0, finalScale, 0, 0);
 
     // Update render context
-    this.renderContext = this.createRenderContext(scale);
+    this.renderContext = this.createRenderContext(baseScale, finalScale, safeAreas);
 
-    console.log(`[Engine] Resized to ${this.canvas.width}x${this.canvas.height} (scale: ${scale.toFixed(2)})`);
+    console.log(`[Engine] Resized: ${this.canvas.width}x${this.canvas.height} (scale: ${baseScale.toFixed(2)}, DPR: ${finalScale.toFixed(2)})`);
   }
 
   /**
-   * Create render context object
+   * Create render context object with full device info
    */
-  private createRenderContext(scale: number): RenderContext {
+  private createRenderContext(
+    visualScale: number, 
+    pixelScale: number,
+    safeAreas: { top: number; bottom: number; left: number; right: number }
+  ): RenderContext {
     return {
       canvas: this.canvas!,
       context: this.context!,
@@ -232,9 +369,16 @@ export class Engine {
       screenHeight: this.canvas!.height,
       width: ConfigManager.game.canvasWidth,
       height: ConfigManager.game.canvasHeight,
-      scale,
+      scale: visualScale,
       offsetX: 0,
       offsetY: 0,
+      devicePixelRatio: pixelScale,
+      isMobile: this.deviceInfo.isMobile,
+      isTablet: this.deviceInfo.isTablet,
+      safeAreaTop: safeAreas.top,
+      safeAreaBottom: safeAreas.bottom,
+      safeAreaLeft: safeAreas.left,
+      safeAreaRight: safeAreas.right,
     };
   }
 
@@ -338,6 +482,7 @@ export class Engine {
 
   /**
    * Main game loop using requestAnimationFrame
+   * Optimized for consistent timing across all devices
    */
   private gameLoopRAF(timestamp: number): void {
     if (!this.isRunning) return;
@@ -348,10 +493,13 @@ export class Engine {
     let deltaTime = timestamp - this.lastTimestamp;
     this.lastTimestamp = timestamp;
 
-    // Cap delta time to prevent spiral of death
+    // Cap delta time to prevent spiral of death (especially after tab switch)
     if (deltaTime > this.config.maxFrameTime) {
       deltaTime = this.config.maxFrameTime;
     }
+
+    // Skip very small deltas (can happen on some mobile browsers)
+    if (deltaTime < 1) return;
 
     // Update time data
     this.time.deltaTime = deltaTime;
@@ -371,8 +519,8 @@ export class Engine {
     if (!this.isPaused) {
       this.accumulator += deltaTime;
 
+      // Run physics/update at fixed intervals
       while (this.accumulator >= this.config.fixedTimeStep) {
-        // Run update callback
         if (this.updateCallback) {
           this.updateCallback({
             ...this.time,
@@ -383,7 +531,7 @@ export class Engine {
         this.accumulator -= this.config.fixedTimeStep;
       }
 
-      // Calculate interpolation alpha
+      // Calculate interpolation alpha for smooth rendering
       this.time.alpha = this.accumulator / this.config.fixedTimeStep;
     }
 
@@ -397,7 +545,6 @@ export class Engine {
    * Fallback game loop using setInterval (less accurate)
    */
   private gameLoopSetInterval(): void {
-    // Not recommended, but available as fallback
     console.warn('[Engine] Using setInterval fallback (not recommended)');
     
     const interval = 1000 / this.config.targetFPS;
@@ -464,7 +611,7 @@ export class Engine {
     if (!this.context || !this.canvas) return;
 
     this.context.fillStyle = color || CANVAS.BACKGROUND_COLOR;
-    this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.context.fillRect(0, 0, this.canvas.width / (this.devicePixelRatio || 1), this.canvas.height / (this.devicePixelRatio || 1));
   }
 
   /**
@@ -519,6 +666,31 @@ export class Engine {
   }
 
   // -------------------------------------------------------------------------
+  // DEVICE INFO
+  // -------------------------------------------------------------------------
+
+  /**
+   * Check if running on mobile device
+   */
+  public isMobile(): boolean {
+    return this.deviceInfo.isMobile;
+  }
+
+  /**
+   * Check if running on tablet device
+   */
+  public isTablet(): boolean {
+    return this.deviceInfo.isTablet;
+  }
+
+  /**
+   * Get device info object
+   */
+  public getDeviceInfo(): { isMobile: boolean; isTablet: boolean } {
+    return { ...this.deviceInfo };
+  }
+
+  // -------------------------------------------------------------------------
   // DEBUG
   // -------------------------------------------------------------------------
 
@@ -528,24 +700,34 @@ export class Engine {
   public drawDebugInfo(): void {
     if (!this.context || !this.renderContext) return;
 
-    const { context, width } = this.renderContext;
+    const { context, width, isMobile } = this.renderContext;
 
     // Reset transform for UI
     this.resetTransform();
 
     // Background
     context.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    context.fillRect(10, 10, 200, 80);
+    context.fillRect(10, 10, isMobile ? 160 : 200, isMobile ? 90 : 80);
 
     // Text
     context.fillStyle = '#00ff00';
-    context.font = '12px monospace';
+    context.font = `${isMobile ? 10 : 12}px monospace`;
     context.textAlign = 'left';
 
-    context.fillText(`FPS: ${this.time.fps}`, 20, 30);
-    context.fillText(`Frame: ${this.time.frameCount}`, 20, 48);
-    context.fillText(`Time: ${this.getElapsedTime().toFixed(2)}s`, 20, 66);
-    context.fillText(`Delta: ${this.getDeltaTime().toFixed(3)}s`, 20, 84);
+    const y = isMobile ? 24 : 30;
+    const step = isMobile ? 16 : 18;
+    
+    context.fillText(`FPS: ${this.time.fps}`, 20, y);
+    context.fillText(`Frame: ${this.time.frameCount}`, 20, y + step);
+    context.fillText(`Time: ${this.getElapsedTime().toFixed(2)}s`, 20, y + step * 2);
+    
+    if (!isMobile) {
+      context.fillText(`Delta: ${this.getDeltaTime().toFixed(3)}s`, 20, y + step * 3);
+    }
+    
+    // Device indicator
+    context.fillStyle = isMobile ? '#ff9900' : '#00ff00';
+    context.fillText(isMobile ? '📱 MOBILE' : '🖥️ DESKTOP', 20, y + (isMobile ? step * 3 : step * 4));
   }
 
   // -------------------------------------------------------------------------
@@ -557,9 +739,11 @@ export class Engine {
    */
   public destroy(): void {
     this.stop();
-    if (this.boundResizeHandler) {
-      window.removeEventListener('resize', this.boundResizeHandler);
-    }
+    
+    clearTimeout((this as any).resizeTimeout);
+    
+    window.removeEventListener('resize', this.boundResizeHandler);
+    window.removeEventListener('orientationchange', this.boundOrientationHandler);
     
     if (this.canvas && this.canvas.parentNode === document.body) {
       document.body.removeChild(this.canvas);
@@ -580,10 +764,11 @@ export class Engine {
 declare module '../utils/Constants' {
   interface EventsType {
     ENGINE_READY: 'ENGINE_READY';
+    ORIENTATION_CHANGE: 'ORIENTATION_CHANGE';
   }
 }
-
 (EVENTS as any).ENGINE_READY = 'ENGINE_READY';
+(EVENTS as any).ORIENTATION_CHANGE = 'ORIENTATION_CHANGE';
 
 // ============================================================================
 // EXPORT SINGLETON
