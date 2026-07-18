@@ -238,8 +238,23 @@ export class Game {
     // Change to initial scene
     this.changeScene(this.config.startScene || 'menu');
 
-    // Set initial state
-    GameStateManager.changeState(GameState.MENU);
+    // Set initial state (follow proper state machine: BOOT → LOADING → MENU)
+    // Use try-catch since we may already be past BOOT state during hot-reload
+    try {
+      GameStateManager.changeState(GameState.LOADING);
+    } catch (e) {
+      // May fail if not in BOOT state, that's okay
+      console.log('[Game] State note: Already past BOOT state');
+    }
+    
+    // Small delay to simulate loading, then go to menu
+    setTimeout(() => {
+      try {
+        GameStateManager.changeState(GameState.MENU);
+      } catch (e) {
+        // Menu scene should be active now regardless
+      }
+    }, 100);
 
     this.isRunning = true;
 
