@@ -51,7 +51,7 @@ export class GameOverScene extends BaseScene {
    * Sets up input handling
    */
   protected async onInitialize(): Promise<void> {
-    this.inputManager = InputManager.getInstance();
+    this.inputManager = InputManager;
   }
 
   /**

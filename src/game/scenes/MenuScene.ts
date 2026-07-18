@@ -86,7 +86,7 @@ export class MenuScene extends BaseScene {
    * Sets up input handling and generates background effects
    */
   protected async onInitialize(): Promise<void> {
-    this.inputManager = InputManager.getInstance();
+    this.inputManager = InputManager;
     this.setupMenuItems();
     this.generateBackgroundParticles();
   }

@@ -21,7 +21,7 @@
  * ```
  */
 
-import { PLAYER, EntityState, Direction } from '../../utils/Constants';
+import { PLAYER, ENEMY, ITEM, EntityState, Direction } from '../../utils/Constants';
 import { PlayerMovement } from './PlayerMovement';
 import { PlayerAnimation } from './PlayerAnimation';
 import { PlayerHealth } from './PlayerHealth';
@@ -289,7 +289,7 @@ export class Player {
       
       // Apply knockback away from source
       const knockbackDirection = this.x < sourceX ? -1 : 1;
-      this.velocityX = knockbackDirection * (PLAYER.KNOCKBACK_FORCE || 300);
+      this.velocityX = knockbackDirection * (ENEMY.KNOCKBACK_FORCE || 300);
       this.velocityY = -200; // Upward knockback
       
       this.setState(EntityState.HURT);
@@ -332,7 +332,7 @@ export class Player {
    * Collect a coin
    * @param value - Value of the coin (default: 10)
    */
-  public collectCoin(value: number = ITEM_COIN_VALUE): void {
+  public collectCoin(value: number = ITEM.COIN_VALUE): void {
     this.coins += value;
     this.score += value;
     
@@ -453,8 +453,7 @@ export class Player {
 // Constants
 // ========================
 
-/** Default coin value */
-const ITEM_COIN_VALUE = 10;
+// Coin value now imported from Constants.ITEM.COIN_VALUE
 
 // Extend events module declaration
 declare module '../../utils/Constants' {

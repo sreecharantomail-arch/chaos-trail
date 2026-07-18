@@ -94,6 +94,9 @@ export class Engine {
   // Render context cache
   private renderContext: RenderContext | null = null;
 
+  // Bound handlers for proper cleanup
+  private boundResizeHandler: () => void;
+
   // -------------------------------------------------------------------------
   // CONSTRUCTOR & SINGLETON
   // -------------------------------------------------------------------------
@@ -163,8 +166,9 @@ export class Engine {
     // Set initial size
     this.resize();
 
-    // Setup resize handler
-    window.addEventListener('resize', () => this.resize());
+    // Setup resize handler (store bound reference for proper cleanup)
+    this.boundResizeHandler = this.resize.bind(this);
+    window.addEventListener('resize', this.boundResizeHandler);
 
     console.log('[Engine] Initialized');
     
@@ -553,7 +557,9 @@ export class Engine {
    */
   public destroy(): void {
     this.stop();
-    window.removeEventListener('resize', () => this.resize());
+    if (this.boundResizeHandler) {
+      window.removeEventListener('resize', this.boundResizeHandler);
+    }
     
     if (this.canvas && this.canvas.parentNode === document.body) {
       document.body.removeChild(this.canvas);

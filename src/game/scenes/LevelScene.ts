@@ -139,7 +139,7 @@ export class LevelScene extends BaseScene {
    * Sets up all required systems and event listeners
    */
   protected async onInitialize(): Promise<void> {
-    this.inputManager = InputManager.getInstance();
+    this.inputManager = InputManager;
 
     // Initialize core systems
     this.cameraSystem = new CameraSystem();
